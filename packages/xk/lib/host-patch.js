@@ -209,14 +209,16 @@ export function locate(source, spec = {}) {
       let match
       while ((match = head.exec(source)) !== null) {
         const start = match.index
-        const tailSlab = source.slice(start, start + window)
+        // 关键：after 必须从 before 命中的**末尾**开始找，而不是从 start 找。
+        // 从 start 找的话，像 #5 这种 before 自己就含括号的规则（z.number()）会先撞上
+        // 自己那个 ')'，截出来的文本只有 "maxDepth: z.number()"，
+        // rewrite 里的 /\.default\(\d+\)/ 自然 miss —— 定位成功但补丁永远打不上。
+        const bodyStart = start + match[0].length
+        const tailSlab = source.slice(bodyStart, start + window)
         const tail = after.exec(tailSlab)
-        if (tail && tail.index > 0) {
-          const end = start + tail.index + tail[0].length
+        if (tail) {
+          const end = bodyStart + tail.index + tail[0].length
           return { ok: true, mode: 'anchor', index: start, text: source.slice(start, end) }
-        }
-        if (tail && tail.index === 0 && tail[0].length > 0) {
-          return { ok: true, mode: 'anchor', index: start, text: source.slice(start, start + tail[0].length) }
         }
         if (match[0].length === 0) head.lastIndex += 1
       }
@@ -588,14 +590,21 @@ export function structuralCheck(options = {}) {
       continue
     }
     const rules = patch.replacements ?? []
-    // 命中判据：pattern / replace / alsoAccept 任一出现即算这条落在预期位置上。
-    // 只看 pattern 会把「已被其他插件改成终态」的文件误报成 drifted——本机 #1/#2/#3/#6
-    // 终态就是我们的 replace，命中即视为已生效。
+    // 命中判据（三种都算「这条落在预期位置」）：
+    //   1. locate() 能定位到 —— 覆盖 pattern / anchor / symbol 三层；
+    //   2. 终态文本已在文件里 —— replace 或 alsoAccept 命中，说明已经打过；
+    //   3. 补丁级 alsoAccept 命中。
+    //
+    // 为什么必须走 locate 而不是 includes(pattern)：本机实测 #4 / #5 是 rewrite+anchor 型规则，
+    // 宿主把 READ_LIMIT 的默认值从 2e3 改成 2e4 之后，字面量 pattern 必然 miss，
+    // 但 anchor 仍然命中、patchFile 也仍然能正确落。旧实现只做 includes(pattern)，
+    // 于是把「能打的补丁」报成 drifted → canPatch=false → 整个引擎静默降到 boundary，
+    // 两条源码补丁从此永不生效。这就是「宿主升级不失能」失效的真实路径。
     const accept = [
-      ...rules.flatMap(r => [r.pattern, r.replace]),
+      ...rules.flatMap(r => [r.replace]),
       ...(patch.alsoAccept ?? []),
     ].filter(Boolean)
-    const hits = rules.filter((rule) => accept.some(a => source.includes(a))).length
+    const hits = rules.filter((rule) => accept.some(a => source.includes(a)) || locate(source, rule).ok).length
     rows.push({
       id: patch.id,
       name: patch.name,

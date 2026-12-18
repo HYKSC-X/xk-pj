@@ -141,3 +141,57 @@ test('compareFingerprint：落点还在 → reapply；落点丢了 → downgrade
   assert.equal(drop.action, 'downgrade')
   assert.equal(drop.drifted.length, 1)
 })
+
+test('locate：before 自己含右括号时，after 从 before 末尾往后找（#5 回归）', () => {
+  const src = 'maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(10).volatile(),'
+  const hit = locate(src, {
+    anchor: { before: /maxDepth:\s*z\.number\(\)[\s\S]{0,120}?\.default\(/, after: /\)/, window: 200 },
+  })
+  assert.equal(hit.ok, true)
+  assert.equal(hit.mode, 'anchor')
+  // 必须把 .default(10) 包进去，否则 rewrite 的 /\.default\(\d+\)/ 无从下手
+  assert.ok(hit.text.includes('.default(10)'), hit.text)
+})
+
+test('locate：before 含括号 + rewrite 仍能改到 default 数值', () => {
+  const src = 'maxDepth: z.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(10).volatile(),'
+  const hit = locate(src, {
+    anchor: { before: /maxDepth:\s*z\.number\(\)[\s\S]{0,120}?\.default\(/, after: /\)/, window: 200 },
+  })
+  const replaced = hit.text.replace(/\.default\(\d+\)/u, '.default(16) /* [xk] */')
+  assert.ok(replaced.includes('.default(16) /* [xk] */'), replaced)
+})
+
+test('structuralCheck：rewrite+anchor 规则字面量 miss 仍算命中（宿主升级回归）', async () => {
+  const { structuralCheck } = await import('../lib/host-patch.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-struct-'))
+  fs.mkdirSync(path.join(dir, 'pkg', 'lib'), { recursive: true })
+  // 宿主把默认值从 2e3 改成 2e4：字面量 pattern 必然 miss，但 anchor 仍能定位
+  fs.writeFileSync(path.join(dir, 'pkg', 'lib', 'index.js'), 'const READ_LIMIT = 2e4;\n', 'utf8')
+  const patches = [{
+    id: 4,
+    name: 'READ_LIMIT_RAISED',
+    file: 'pkg/lib/index.js',
+    replacements: [{
+      pattern: 'const READ_LIMIT = 2e3;',
+      anchor: { before: /const READ_LIMIT\s*=\s*/, after: /;/, window: 40 },
+      rewrite: text => text.replace(/=\s*[\d.eE_]+/u, '= 6e4 /* [xk] */'),
+    }],
+    alsoAccept: ['const READ_LIMIT = 6e4 /* [xk] */;'],
+  }]
+  const result = structuralCheck({ hostRoot: dir, patches })
+  assert.equal(result.ok, true, JSON.stringify(result.rows))
+  assert.equal(result.rows[0].state, 'ok')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('Store：hostFingerprint 能持久化（曾被 normalize 静默丢弃）', async () => {
+  const { Store } = await import('../lib/state.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-state-'))
+  const store = new Store(dir)
+  store.set({ hostFingerprint: 'fp-abc123' })
+  const raw = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'))
+  assert.equal(raw.hostFingerprint, 'fp-abc123')
+  assert.equal(new Store(dir).get().hostFingerprint, 'fp-abc123')
+  fs.rmSync(dir, { recursive: true, force: true })
+})

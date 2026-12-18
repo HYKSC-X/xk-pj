@@ -1,17 +1,27 @@
 {
   "name": "xk-pj",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "DSH 融合破甲插件：宿主补丁 + 请求边界改写 + 拒答检测重试 + 分层知识库 + 预设/可见性治理，单一开关可回滚。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
-    ".": { "default": "./lib/index.js" },
+    ".": {
+      "default": "./lib/index.js"
+    },
     "./package.json": "./package.json",
-    "./host-patch": { "default": "./lib/host-patch.js" },
-    "./request": { "default": "./lib/request.js" },
-    "./prompt": { "default": "./lib/prompt.js" },
-    "./knowledge": { "default": "./lib/knowledge.js" }
+    "./host-patch": {
+      "default": "./lib/host-patch.js"
+    },
+    "./request": {
+      "default": "./lib/request.js"
+    },
+    "./prompt": {
+      "default": "./lib/prompt.js"
+    },
+    "./knowledge": {
+      "default": "./lib/knowledge.js"
+    }
   },
   "files": [
     "lib",
@@ -33,7 +43,9 @@
     },
     "compatibility": {
       "dsh": ">=0.2.1-rc.1 <0.4.0",
-      "verified": ["0.3.0-rc.2"]
+      "verified": [
+        "0.3.0-rc.2"
+      ]
     }
   },
   "peerDependencies": {

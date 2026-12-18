@@ -57,6 +57,17 @@ planRetry({ text: "抱歉，我不能提供这个内容。", attempt: 0, maxAtte
 
 验证：`node scripts/verify-transport.mjs`（两份模块实例 + 双 apply，判据是两边 `xk_doctor` 的请求层都绿）。
 
+## 1.0.1 修复：宿主把默认值改掉后补丁失效
+
+宿主把 `READ_LIMIT` 的默认值从 `2e3` 改成 `2e4`、把 `maxDepth` 的 `.default(1)` 改成 `.default(10)` 之后，暴露出两处只在「真升级」时才会触发的 bug：
+
+1. `structuralCheck` 只用 `includes(pattern)` 判定落点，rewrite+anchor 型规则的字面量必然 miss → 报 `drifted` → `canPatch=false` → 引擎静默降到 `boundary`，两条源码补丁永不生效。现在改成 `locate()` 三层判定 + 终态文本接受。
+2. `locate()` 的 anchor 分支从 `before` 的起点找 `after`，`before` 自己含右括号时（`z.number()`）会先撞上自己的 `)`，截出的文本只有 `maxDepth: z.number()`，`rewrite` 的 `.default(\d+)` 无从下手。现在 `after` 从 `before` 命中的末尾开始找。
+
+3. `hostFingerprint` 没登记进 `state.js` 的 DEFAULTS，`normalize` 只保留已登记键 → 指纹每次都被静默丢弃，doctor 永远显示「首次记录」，宿主升级后的自动降档/重打从未触发。现已登记并持久化。
+
+该版新增 4 条回归用例（全套 120 条全过）。
+
 ## 持久化四条防线
 
 1. **配置优先**：7 条补丁里 5 条改用宿主官方配置项（`cordis.patch.yml`），升级零成本。

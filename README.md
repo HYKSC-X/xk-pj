@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness（DSH）装的一层「交付优先」改写引擎。四层结构、三档引擎、单一开关、可逐层回滚、宿主升级不失能。
 
-- 版本：1.0.0
+- 版本：1.0.1
 - 适用宿主：DSH `>=0.2.1-rc.1 <0.4.0`，实测 `0.3.0-rc.2`（桌面端）
 - 运行环境：Node.js 20+（DSH 桌面端自带的 node 也能用）
 - 许可：MIT
@@ -205,7 +205,7 @@ xk-pj-1.0.0/
    ├─ prompts/            15 个按厂商分的模板
    ├─ presets/xk/         xk/default 预设
    ├─ scripts/verify-transport.mjs   双实例装载验证
-   └─ test/               9 个测试文件，116 条用例
+   └─ test/               9 个测试文件，120 条用例
 ```
 
 ---
@@ -217,7 +217,7 @@ xk-pj-1.0.0/
 ```bash
 node scripts/doctor.mjs                              # 离线分层自检
 node packages/xk/scripts/verify-transport.mjs        # 请求层双实例装载验证
-node --test packages/xk/test/*.test.js               # 116 条用例
+node --test packages/xk/test/*.test.js               # 120 条用例
 ```
 
 Windows 下 `*` 不展开，逐文件列或直接用 `npm test` 风格的 PowerShell：

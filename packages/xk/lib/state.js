@@ -44,6 +44,10 @@ export const DEFAULTS = Object.freeze({
   ruleGroups: null,
   // 端点范围，空 = 全部 -> /chat/completions /messages /responses :generateContent
   endpointHosts: ['*'],
+  // 宿主指纹：上次启动时 7 个目标文件的 sha256 组合。宿主一升级就变，用来决定重打还是降档。
+  // 必须在这里登记：normalize 只保留 DEFAULTS 里的键，漏登记的话 set() 会被静默丢掉，
+  // 表现为每次启动都报「首次记录」，降档逻辑永远不触发。
+  hostFingerprint: null,
   // 账本
   audit: true,
   // 日志
