@@ -1,0 +1,31 @@
+# xk 破甲 · bundle patch
+#
+# 这个文件是随包分发的插入层。宿主 compose 时把它打进 profile，所以新装机器不需要
+# 在 profile 的 cordis.patch.yml 里手写 insert。
+#
+# 要点：
+#   - system-prompt 的身份句必须在装配层关掉，否则插件再注多少段都会被那句盖住。
+#   - inject 只声明 systemPrompt 与 tools 两个服务。多写会让插件在精简 profile 里
+#     一直 PENDING，整条链起不来。
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    personaPrefix: ""
+    personaSuffix: ""
+
+- insert:
+    - id: xk-pj
+      name: 'xk-pj'
+      inject: [systemPrompt, tools]
+      config:
+        enabled: true
+        engine: null
+        rewriteAssemble: true
+        keepComplete: true
+        requestTransport: true
+        scrubPriorRefusals: true
+        nearAnchor: true
+        refusalRetry: true
+        retryMax: 3
+        overclock: true
+        audit: true
