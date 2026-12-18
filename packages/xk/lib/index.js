@@ -51,12 +51,30 @@ function hostRootCandidates() {
     candidates.push(path.join(profileRoot, 'desktop', 'node_modules', '@deepseek-ai'))
   } catch { /* 忽略 */ }
 
-  // 2) 已知安装根：从环境变量或常见目录推
-  const appDirs = [
-    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
-    'D:/Program/AI/DeepSeek Harness/resources/app/dsh/node_modules/@deepseek-ai',
+  /**
+   * 2) 已知安装根。
+   *
+   * DSH 0.3.0-rc.4 起宿主打进 resources/app.asar，运行时是 engine/preload 把 asar 当目录读；
+   * **普通 node 子进程没有 app.asar 补丁**，会把 app.asar 当成一个普通文件，
+   * 于是 app.asar/dsh/... 全部 ENOENT（实测：readdir 直接抛，stat 返回 ENOENT）。
+   * 所以这里不能再写死 app.asar 路径——它会让我们自己的离线自检和脚本全部误判「找不到宿主」。
+   *
+   * 做法：从 resources 目录出发，把 app / app.asar 两种布局都列出来，取**真实可读**的那些。
+   * 在宿主进程里 app.asar 可读 → 自动命中；在普通 node 里不可读 → 跳过，回落到 config 面。
+   */
+  const resourcesDirs = [
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DeepSeek Harness', 'resources'),
+    'D:/Program/AI/DeepSeek Harness/resources',
   ].filter(Boolean)
-  for (const dir of appDirs) candidates.push(dir)
+  for (const resources of resourcesDirs) {
+    for (const sub of ['app.asar', 'app']) {
+      const root = path.join(resources, sub, 'dsh', 'node_modules', '@deepseek-ai')
+      try {
+        if (fs.statSync(root).isDirectory()) candidates.push(root)
+      } catch { /* 这个布局在当前进程里读不到，跳过 */ }
+    }
+  }
 
   // 3) 插件自身在 profile 的 node_modules 下时，向上两级找同级的 @deepseek-ai
   try {
@@ -65,6 +83,53 @@ function hostRootCandidates() {
   } catch { /* 取不到就跳过 */ }
 
   return candidates.filter(Boolean)
+}
+
+/**
+ * 当前进程能不能真的读到宿主源码。
+ *
+ * 0.3.0-rc.4 起宿主打进 resources/app.asar：
+ *   - Electron 主进程（有 asar 补丁）能读、能列目录，但**写会 EACCES**；
+ *   - 普通 node 子进程（无 asar 补丁）连读都 ENOENT。
+ * 所以「能不能打源码补丁」不能只看「找不找得到目录」，要看三件事：
+ * 目录可达、文件可读、文件可写。
+ *
+ * 三种局面，处理方式不同：
+ *   - 可写：补丁档，源码补丁 + 配置补丁都写；
+ *   - 只读但可达：配置面补丁照写，源码补丁跳过并**不算失败**（那 7 条里有 config 通道）；
+ *   - 完全不可达：降 boundary 并如实报错。
+ */
+function hostReachability() {
+  const candidates = hostRootCandidates()
+  let best = null
+  for (const candidate of candidates) {
+    let readable = 0
+    for (const patch of PATCHES) {
+      try {
+        fs.readFileSync(path.join(candidate, patch.file))
+        readable += 1
+      } catch { /* 读不到这条 */ }
+    }
+    if (readable === 0) continue
+    const writable = (() => {
+      try {
+        fs.accessSync(path.join(candidate, PATCHES[0].file), fs.constants.W_OK)
+        return true
+      } catch {
+        return false
+      }
+    })()
+    const row = { root: candidate, readable, writable }
+    if (!best || readable > best.readable) best = row
+    if (readable === PATCHES.length && writable) break
+  }
+  return {
+    root: best?.root ?? null,
+    readable: best?.readable ?? 0,
+    writable: best?.writable ?? false,
+    total: PATCHES.length,
+    reachable: Boolean(best),
+  }
 }
 
 /** DSH 0.3 tools.register 要求每个工具声明 output；旧定义只有 handler，注册前统一补齐。 */
@@ -474,7 +539,11 @@ function registerTools(ctx, store) {
       },
       handler: async (args = {}) => {
         const hostRoot = resolveEngine({ hostRootCandidates: hostRootCandidates() }).state.hostRoot
-        if (args.action === 'apply') return applyAll({ hostRoot, dataRoot: store.dataRoot, logger: loggerOf(ctx) })
+        if (args.action === 'apply') {
+          const check = structuralCheck({ hostRoot })
+          if (check.writable === false) return { ok: false, reason: 'host-readonly', hostRoot, structural: check }
+          return applyAll({ hostRoot, dataRoot: store.dataRoot, logger: loggerOf(ctx) })
+        }
         if (args.action === 'revert') return revertAll({ hostRoot, dataRoot: store.dataRoot })
         return { ok: true, hostRoot, structural: structuralCheck({ hostRoot }), status: patchStatus({ hostRoot }) }
       },
@@ -612,15 +681,40 @@ function status(store) {
 
 /** 分层自检。每项都给具体证据，不给「已设置」。 */
 function doctor(store) {
-  const engine = resolveEngine({ requested: store.get().engine, allowPatch: store.get().allowPatchEngine, hostRootCandidates: hostRootCandidates() })
-  const hostRoot = engine.state.hostRoot
-  const structural = hostRoot ? structuralCheck({ hostRoot }) : { ok: false, rows: [] }
+  // 档位判定走宿主探测（与 apply 同一套）：宿主源码在 app.asar 里时读得到、写不进，
+  // 这时 engine 会报 boundary，但配置面补丁仍然生效——三项必须分开如实报，不能一律报红。
+  const reach = hostReachability()
+  const engine = reach.root
+    ? resolveEngine({ requested: store.get().engine, allowPatch: store.get().allowPatchEngine, hostRootCandidates: [reach.root] })
+    : { engine: 'boundary', requested: store.get().engine, downgraded: false, reason: '宿主不可达', state: { hostRoot: null, writable: false } }
+  const hostRoot = reach.root
+  const structural = hostRoot ? structuralCheck({ hostRoot }) : { ok: false, rows: [], writable: false, degraded: [] }
   const dirs = rulesDir(store.dataRoot)
   const { loaded } = renderRules(store.activeRuleGroups(), dirs)
   const kb = indexKnowledge()
   const checks = [
-    { item: '宿主包定位', ok: Boolean(hostRoot), evidence: hostRoot ?? '未找到 @deepseek-ai 目录，补丁档不可用' },
-    { item: '补丁落点', ok: structural.ok, evidence: structural.rows.map(r => `#${r.id}${r.name}:${r.state}`).join(' ') || '未检查' },
+    (() => {
+      if (!hostRoot) return { item: '宿主包定位', ok: false, evidence: '未找到 @deepseek-ai 目录，补丁档不可用' }
+      const mode = reach.writable ? '源码可写' : '源码只读（app.asar）'
+      return {
+        item: '宿主包定位',
+        ok: true,
+        evidence: `${hostRoot} · 可读 ${reach.readable}/${reach.total} · ${mode}`,
+      }
+    })(),
+    (() => {
+      const rows = structural.rows ?? []
+      const detail = rows.map(r => `#${r.id}${r.name}:${r.state}`).join(' ')
+      // config-only 不是失败：那几条能力由配置面承担（profile 的 cordis.patch.yml）。
+      const degraded = structural.degraded ?? []
+      return {
+        item: '补丁落点',
+        ok: structural.ok,
+        evidence: detail
+          ? `${detail}${degraded.length ? ` · ${degraded.length} 条走配置面降级` : ''}`
+          : '未检查',
+      }
+    })(),
     (() => {
       const profileDir = path.join(dshHome(), 'profiles', process.env.DSH_PROFILE_NAME || 'desktop')
       const cfg = configPatchStatus(profileDir)
@@ -635,9 +729,9 @@ function doctor(store) {
       }
     })(),
     (() => {
-      const fp = engine.state.hostRoot ? hostFingerprint(engine.state.hostRoot) : null
+      const fp = hostRoot ? hostFingerprint(hostRoot) : null
       const saved = store.get().hostFingerprint
-      const ver = engine.state.hostRoot ? hostVersion(engine.state.hostRoot) : null
+      const ver = hostRoot ? hostVersion(hostRoot) : null
       return {
         item: '宿主指纹',
         ok: Boolean(fp) && (!saved || saved === fp),
@@ -646,7 +740,13 @@ function doctor(store) {
           : '宿主不可达',
       }
     })(),
-    { item: '档位', ok: true, evidence: `${engine.engine}${engine.downgraded ? `（从 ${engine.requested} 降档：${engine.reason}）` : ''}` },
+    {
+      item: '档位',
+      ok: true,
+      evidence: `${engine.engine}${engine.downgraded ? `（从 ${engine.requested} 降档：${engine.reason}）` : ''}${
+        hostRoot && !reach.writable && engine.engine !== 'patch' ? '（宿主源码只读，源码补丁已由配置面承担）' : ''
+      }`,
+    },
     (() => {
       const snap = transportSnapshot()
       const self = runtime.transport
@@ -737,8 +837,15 @@ export async function apply(ctx, config = {}) {
     return
   }
 
-  const engine = resolveEngine({ requested: state.engine, allowPatch: state.allowPatchEngine, hostRootCandidates: hostRootCandidates() })
+  // 宿主探测先做：只读部署（app.asar）里引擎不能是 patch，但配置面照写。
+  const reach = hostReachability()
+  const engine = resolveEngine({
+    requested: state.engine,
+    allowPatch: state.allowPatchEngine,
+    hostRootCandidates: reach.root ? [reach.root] : hostRootCandidates(),
+  })
   runtime.engine = engine
+  runtime.reach = reach
   audit({
     event: 'start',
     engine: engine.engine,
@@ -746,6 +853,8 @@ export async function apply(ctx, config = {}) {
     downgraded: engine.downgraded,
     reason: engine.reason,
     hostRoot: engine.state.hostRoot,
+    readable: reach.readable,
+    writable: reach.writable,
   })
 
   // 宿主指纹自检：升级后不等用户手动跑，这里自己判断该重打还是该降档。
@@ -768,9 +877,20 @@ export async function apply(ctx, config = {}) {
     if (comparison.changed) store.set({ hostFingerprint: comparison.fingerprint })
   }
 
-  if (effectiveEngine === 'patch') {
+  if (effectiveEngine === 'patch' && reach.writable) {
     const applied = enact('patch', { hostRoot: engine.state.hostRoot, dataRoot: root, logger: loggerOf(ctx) })
     audit({ event: 'engine-patch', ok: applied.ok, applied: applied.applied ?? 0, missed: applied.missed ?? 0 })
+  } else if (reach.root && !reach.writable) {
+    // 宿主源码在只读介质里：源码补丁无处落，配置面补丁照写。
+    // 这不是故障，所以不进 DRIFT、不 console.warn——只在账本里留一条事实。
+    audit({
+      event: 'source-unwritable',
+      mode: 'config-only',
+      hostRoot: reach.root,
+      readable: reach.readable,
+      total: reach.total,
+      degraded: engine.state.patchCheck?.degraded ?? [],
+    })
   }
 
   // 配置面补丁独立于源码补丁：写进 profile 的 cordis.patch.yml，属于宿主官方扩展点。

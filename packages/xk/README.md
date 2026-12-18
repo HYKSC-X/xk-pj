@@ -85,6 +85,26 @@ node tools/host-upgrade.mjs post    # 升级后：报哪些文件变了、落点
 
 `post` 落点全在 → 重启后插件自己重打并把 `.ysbak` 换成新版原文；有脱靶 → 引擎降 `boundary`，按 `<DSH_HOME>/xk-pj/DRIFT.md` 里的「期望」把新字面量写回 `lib/host-patch.js`。
 
+## 1.0.3：宿主封进 app.asar 之后怎么办
+
+DSH `0.3.0-rc.4` 把宿主从 `resources/app/dsh` 搬进 `resources/app.asar/dsh`。asar 是只读归档：
+
+| 进程 | 读 | 写 |
+|---|---|---|
+| Electron 主进程（有 asar 补丁） | ✅ 391 个包全可读 | ❌ `EACCES` |
+| 普通 node 子进程（无 asar 补丁） | ❌ `ENOENT` | ❌ `ENOENT` |
+
+于是源码补丁这条路对这个版本失效——**不是锚点问题**，7 条锚点在 rc.4 源码上逐个验过全部命中，是文件不可写。1.0.3 的处理：
+
+1. **`sourceWritable()`**：对目标文件做一次 `W_OK` 探测，不猜路径。
+2. **`config-only` 状态**：带 `configPatch` 的补丁在「目录在、写不进」时记为 `config-only`，与 `ok` 同等对待。身份段置空本来就由 `includeHarnessIdentity: false` 这个官方配置项承担（`#1`），`#2/#3` 的源码补丁随之标 `configOnly`。
+3. **`hostReachability()`**：分别报「可读 / 总数 / 可写」，`apply` 与 `xk_doctor` 都用它决定档位与措辞，不再把只读部署报成故障。
+4. **`missing-file` 与 `config-only` 分开**：目录不存在仍是真故障（红），目录只读是可预期形态（`config-only`）。
+
+只读部署下仍然生效的层：提示词层、装配改写、请求层、阶梯重试、规则库/知识包/模板、**配置面补丁 5 条**。
+
+`scripts/doctor.mjs` 在普通 node 里读不到 asar，于是把「宿主定位 / 宿主指纹」标成 `SKIP` 并从分母里扣掉，不再让离线自检报假红。
+
 ## 持久化四条防线
 
 1. **配置优先**：7 条补丁里 5 条改用宿主官方配置项（`cordis.patch.yml`），升级零成本。
@@ -151,7 +171,7 @@ node scripts/doctor.mjs
 
 ## 兼容
 
-声明 `>=0.2.1-rc.1 <0.4.0`，实测 `0.3.0-rc.2`。
+声明 `>=0.2.1-rc.1 <0.5.0`，实测 `0.3.0-rc.2` / `0.3.0-rc.4`。
 
 ## 移植
 

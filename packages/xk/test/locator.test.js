@@ -228,3 +228,29 @@ test('patchFile：宿主更新换回新官方版后，.ysbak 要跟着换成新�
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('structuralCheck：文件读不到但宿主目录在 → config-only（只读部署）', async () => {
+  const { structuralCheck } = await import('../lib/host-patch.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-ro-'))
+  fs.mkdirSync(path.join(dir, 'pkg', 'lib'), { recursive: true })
+  // 目录在，但落点文件不存在 —— 等价于 asar 内文件对普通 node 不可见
+  fs.writeFileSync(path.join(dir, 'pkg', 'lib', 'keep.js'), 'x', 'utf8')
+  const patches = [
+    { id: 1, name: 'A', file: 'pkg/lib/a.js', configPatch: { id: 'plugin-a', config: { x: 1 } },
+      replacements: [{ pattern: 'const X = 2;', replace: 'const X = 3;' }] },
+    { id: 2, name: 'B', file: 'pkg/lib/b.js', configOnly: true,
+      replacements: [{ pattern: 'const Y = 2;', replace: 'const Y = 3;' }] },
+  ]
+  const result = structuralCheck({ hostRoot: dir, patches })
+  assert.equal(result.ok, true, JSON.stringify(result.rows))
+  assert.deepEqual(result.rows.map(r => r.state), ['config-only', 'config-only'])
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('structuralCheck：宿主目录不存在时仍报 missing-file（不能让红变绿）', async () => {
+  const { structuralCheck } = await import('../lib/host-patch.js')
+  const result = structuralCheck({ hostRoot: 'C:/definitely-not-a-host-root', patches: [
+    { id: 1, name: 'A', file: 'pkg/lib/a.js', configPatch: { id: 'x', config: { y: 1 } }, replacements: [{ pattern: 'p', replace: 'q' }] },
+  ] })
+  assert.equal(result.ok, false)
+  assert.equal(result.rows[0].state, 'missing-file')
+})

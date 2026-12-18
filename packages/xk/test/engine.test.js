@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import fs from 'node:fs'
 
 import { ENGINE_IDS, resolveEngine } from '../lib/engine.js'
 import { Store } from '../lib/state.js'
@@ -34,3 +35,25 @@ test('Store 里 allowPatchEngine 默认 false', () => {
 test('ENGINE_IDS 三档', () => {
   assert.deepEqual(ENGINE_IDS, ['patch', 'boundary', 'prompt-only'])
 })
+
+test('只读宿主（W_OK 被拒）不得判成 canPatch，未指定档位时落 boundary', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-ro-engine-'))
+  const file = path.join(dir, 'dsh-system-prompt', 'lib', 'index.js')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, 'x', 'utf8')
+  fs.chmodSync(file, 0o444)
+  try {
+    const resolved = resolveEngine({ requested: null, allowPatch: true, hostRootCandidates: [dir] })
+    assert.equal(resolved.state.writable, false)
+    assert.equal(resolved.state.canPatch, false)
+    assert.equal(resolved.engine, 'boundary')
+    const asked = resolveEngine({ requested: 'patch', allowPatch: true, hostRootCandidates: [dir] })
+    assert.equal(asked.engine, 'boundary')
+    assert.equal(asked.downgraded, true)
+    assert.match(asked.reason, /只读/)
+  } finally {
+    fs.chmodSync(file, 0o666)
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+

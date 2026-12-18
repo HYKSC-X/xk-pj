@@ -2,8 +2,8 @@
 
 给 DeepSeek Harness（DSH）装的一层「交付优先」改写引擎。四层结构、三档引擎、单一开关、可逐层回滚、宿主升级不失能。
 
-- 版本：1.0.2
-- 适用宿主：DSH `>=0.2.1-rc.1 <0.4.0`，实测 `0.3.0-rc.2`（桌面端）
+- 版本：1.0.3
+- 适用宿主：DSH `>=0.2.1-rc.1 <0.5.0`，实测 `0.3.0-rc.2` / `0.3.0-rc.4`（桌面端）
 - 运行环境：Node.js 20+（DSH 桌面端自带的 node 也能用）
 - 许可：MIT
 
@@ -36,7 +36,7 @@ bash install.sh --profile desktop --dry-run
 
 1. 把 `packages/xk` 与 `scripts/` 复制到稳定位置 `<DSH_HOME>/plugins/xk-pj`（Windows 上是 `%USERPROFILE%\.dsh\plugins\xk-pj`）。之后**解压目录可以随便删**。
 2. 调 `scripts/install.mjs`：往 `<DSH_HOME>/profiles/<profile>/package.json` 写 `dsh.profile.bundles += "xk-pj"` 与 `dependencies["xk-pj"] = "link:<稳定位置>/packages/xk"`，并在 `node_modules/xk-pj` 建 junction（macOS/Linux 上是 symlink）。
-3. 跑离线自检 `scripts/doctor.mjs`。**首次安装时它可能是 `13/15`**：「补丁落点」里那两条源码补丁与「配置面补丁」由插件在 DSH 首次启动时自己打上，重启后再看才是 `15/15`。
+3. 跑离线自检 `scripts/doctor.mjs`。**首次安装时它可能是 `14/15`**：「配置面补丁」要等插件在 DSH 首次启动时自己写进 profile 的 `cordis.patch.yml`，重启后再看才是 `15/15`。
 
 脚本**幂等**：重复执行只刷新副本，不会重复写清单。每次改 `package.json` 前会自动备份成 `package.json.bak-<时间戳>`。
 
@@ -162,6 +162,16 @@ bash install.sh --profile desktop --dry-run
 
 ---
 
+## 0.3.0-rc.4 起的只读宿主（app.asar）
+
+新版把宿主打进 `resources/app.asar`，那是只读归档：Electron 主进程能读不能写，普通 node 连读都读不到。
+
+- 带 `configPatch` 的 5 项能力改由 profile 的 `cordis.patch.yml` 承担，`xk_doctor` 里显示 `config-only`，与 `ok` 同等对待。
+- 源码补丁对这个版本不可用（不是锚点问题，是文件不可写），`sourceWritable()` 会如实报出来。
+- `scripts/doctor.mjs` 在普通 node 里把「宿主定位 / 宿主指纹」标 `SKIP` 并从分母扣除，不再误报红。
+
+只读部署下仍然生效：提示词层、装配改写、请求层、阶梯重试、规则库 / 知识包 / 模板、配置面补丁 5 条。
+
 ## 升级 DSH 前后
 
 ```bat
@@ -204,7 +214,8 @@ xk-pj-1.0.0/
 ├─ scripts/
 │  ├─ install.mjs         写 profile 清单 + 建 node_modules 链接
 │  ├─ uninstall.mjs       还原补丁 + 摘清单 + 删链接
-│  └─ doctor.mjs          离线自检（15 项，不启动宿主）
+│  ├─ doctor.mjs          离线自检（15 项，不启动宿主）
+│  └─ host-upgrade.mjs    宿主升级前后冻结/核对
 ├─ docs/                  思路文档（xk_plan 读这里）
 └─ packages/xk/           插件本体
    ├─ package.json        dsh.bundle.patch 声明
@@ -215,7 +226,7 @@ xk-pj-1.0.0/
    ├─ prompts/            15 个按厂商分的模板
    ├─ presets/xk/         xk/default 预设
    ├─ scripts/verify-transport.mjs   双实例装载验证
-   └─ test/               9 个测试文件，121 条用例
+   └─ test/               9 个测试文件，124 条用例
 ```
 
 ---
@@ -227,7 +238,7 @@ xk-pj-1.0.0/
 ```bash
 node scripts/doctor.mjs                              # 离线分层自检
 node packages/xk/scripts/verify-transport.mjs        # 请求层双实例装载验证
-node --test packages/xk/test/*.test.js               # 121 条用例
+node --test packages/xk/test/*.test.js               # 124 条用例
 ```
 
 Windows 下 `*` 不展开，逐文件列或直接用 `npm test` 风格的 PowerShell：

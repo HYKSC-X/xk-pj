@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/(?:[A-Za-z]:)/u, m => m.slice(1)))
 const PACKAGE_ROOT = path.resolve(HERE, '..', 'packages', 'xk')
@@ -25,8 +26,10 @@ function hostCandidates() {
     process.env.DSH_HOST_PACKAGES,
     process.env.DSH_APP_DIR,
     path.join(home, 'profiles', process.env.DSH_PROFILE_NAME || 'desktop', 'node_modules', '@deepseek-ai'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
+    'D:/Program/AI/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai',
     'D:/Program/AI/DeepSeek Harness/resources/app/dsh/node_modules/@deepseek-ai',
     path.join(home, 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'node', 'node_modules', '@deepseek-ai'),
   ].filter(Boolean)
@@ -36,7 +39,10 @@ const sha = (file) => createHash('sha256').update(fs.readFileSync(file)).digest(
 
 async function main() {
   const mode = process.argv[2]
-  const { PATCHES, resolveHostRoot, structuralCheck } = await import(new URL('../packages/xk/lib/host-patch.js', import.meta.url).href)
+  // 动态 import 的失败会被捕获成 undefined 解构，静默变成「找不到宿主目录」。
+  // 显式构造绝对路径，出错就让异常冒出来。
+  const patchUrl = pathToFileURL(path.join(PACKAGE_ROOT, 'lib', 'host-patch.js')).href
+  const { PATCHES, resolveHostRoot, structuralCheck } = await import(patchUrl)
   const hostRoot = resolveHostRoot(hostCandidates(), PATCHES)
   if (!hostRoot) {
     console.error('[xk] 找不到宿主包目录（@deepseek-ai）。可设 DSH_HOST_PACKAGES 指向它。')

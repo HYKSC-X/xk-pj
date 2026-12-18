@@ -6,7 +6,7 @@
 //
 // 三档（patch / boundary / prompt-only）。哪一档可用由运行时探测决定。
 // 但把「哪一档可用」做成运行时探测：宿主包里找得到就可用，找不到就降档并报告原因。
-import { applyAll, patchStatus, resolveHostRoot, structuralCheck } from './host-patch.js'
+import { applyAll, patchStatus, resolveHostRoot, sourceWritable, structuralCheck } from './host-patch.js'
 
 export const ENGINE_IDS = ['patch', 'boundary', 'prompt-only']
 
@@ -49,14 +49,21 @@ export const ENGINE_CATALOG = [
 /** 探测当前环境支持哪一档。 */
 export function probe(hostRootCandidates = []) {
   const hostRoot = resolveHostRoot(hostRootCandidates)
-  const check = hostRoot ? structuralCheck({ hostRoot }) : { ok: false, rows: [] }
+  const check = hostRoot ? structuralCheck({ hostRoot }) : { ok: false, rows: [], writable: false, degraded: [] }
   const patched = hostRoot ? patchStatus({ hostRoot }) : []
+  const writable = check.writable ?? false
+  // writable=false 表示宿主源码在只读介质里（0.3.0-rc.4 起是 app.asar）：
+  // 落点读得到、定位得到，但写不进。这种部署不能算 canPatch——否则引擎选 patch，
+  // enact→applyAll→writeAtomic 会对 asar 做 mkdirSync 抛 ENOTDIR，整个插件 fiber 加载失败。
+  // 只读部署走 boundary 档：提示词层、装配改写、请求层照常，配置面补丁仍由 apply 写。
+  const canPatch = Boolean(hostRoot) && check.ok && writable
   return {
     hostRoot,
-    canPatch: Boolean(hostRoot) && check.ok,
+    writable,
+    canPatch,
     patchCheck: check,
     patchStatus: patched,
-    available: hostRoot && check.ok ? ENGINE_IDS : ENGINE_IDS.filter(id => id !== 'patch'),
+    available: canPatch ? ENGINE_IDS : ENGINE_IDS.filter(id => id !== 'patch'),
   }
 }
 
@@ -76,9 +83,11 @@ export function resolveEngine({ requested = null, allowPatch = true, hostRootCan
         engine: 'boundary',
         requested,
         downgraded: true,
-        reason: state.hostRoot
-          ? '补丁落点校验未通过（宿主已变动），降为边界改写档'
-          : '找不到宿主包目录，降为边界改写档',
+        reason: !state.hostRoot
+          ? '找不到宿主包目录，降为边界改写档'
+          : state.patchCheck?.ok && !state.writable
+            ? '宿主源码只读（app.asar），源码补丁无处落，降为边界改写档'
+            : '补丁落点校验未通过（宿主已变动），降为边界改写档',
         state,
       }
     }
@@ -93,6 +102,9 @@ export function resolveEngine({ requested = null, allowPatch = true, hostRootCan
 export function enact(engine, { hostRoot, dataRoot, logger } = {}) {
   if (engine === 'patch') {
     if (!hostRoot) return { ok: false, reason: 'no-host-root' }
+    // 兜底：只读 app.asar 里写不进任何东西（mkdirSync 直接 ENOTDIR）。
+    // 正常路径上 resolveEngine 已不会把只读宿主判成 patch，这里再挡一次，不许炸掉 fiber。
+    if (!sourceWritable(hostRoot)) return { ok: false, reason: 'host-readonly' }
     return applyAll({ hostRoot, dataRoot, logger })
   }
   return { ok: true, reason: 'no-host-touch', applied: 0 }

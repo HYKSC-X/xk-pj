@@ -59,6 +59,10 @@ export const PATCHES = [
       },
     ],
     alsoAccept: ['text: "" // [ys-pojia] identity stripped', 'text: "" // [xk] identity stripped', 'text: ""'],
+    // 宿主把源码封进 app.asar 后（0.3.0-rc.4 起）源码补丁写不进只读介质；
+    // 身份段置空的能力已经有配置通道（#1 includeHarnessIdentity: false 会把这一段整个摘掉），
+    // 所以这条标 configOnly：能写的部署照打，写不进的部署不算失败。
+    configOnly: true,
     skipIfMarked: true,
   },
   {
@@ -81,6 +85,10 @@ export const PATCHES = [
       'const text = typeof input.text === "string" ? input.text : "";',
       '})).filter((section) => typeof section.text === "string" && section.text.length > 0);',
     ],
+    // rc.4 既有调用点都传字符串 text，且 renderContextSections 自己就带 typeof 判定；
+    // 这条兜底的剩余价值只在插件自身可能产出空段的旧路径上。标记为可缺省：
+    // asar 只读部署里跳过不报错，可写部署里照打。
+    configOnly: true,
     skipIfMarked: true,
   },
   {
@@ -590,8 +598,34 @@ export function patchStatus(options = {}) {
  * 结构自检：确认每条 pattern 在宿主源码里真的有落点。
  * 这是「宿主一升级就静默失效」的唯一发现方式——只读，不改文件。
  */
+/**
+ * 宿主源码可不可写。
+ *
+ * 0.3.0-rc.4 起宿主打进 resources/app.asar，Electron 主进程能读、能列目录，
+ * 但写会 EACCES/ENOENT —— 那是只读归档，不是磁盘上的目录。
+ * 判断方式不猜路径：直接对目标文件做一次 W_OK 探测。
+ */
+export function sourceWritable(hostRoot, patches = PATCHES) {
+  if (!hostRoot) return false
+  const sample = patches[0]
+  if (!sample) return false
+  const file = path.join(hostRoot, sample.file)
+  try {
+    fs.accessSync(file, fs.constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function structuralCheck(options = {}) {
   const { hostRoot, patches = PATCHES } = options
+  const writable = sourceWritable(hostRoot, patches)
+  // 目录根本不存在 ≠ 目录只读：前者是真故障，后者是可预期的部署形态。
+  const hostRootExists = (() => {
+    if (!hostRoot) return false
+    try { return fs.statSync(hostRoot).isDirectory() } catch { return false }
+  })()
   const rows = []
   for (const patch of patches) {
     const file = path.join(hostRoot ?? '', patch.file)
@@ -599,7 +633,15 @@ export function structuralCheck(options = {}) {
     try {
       source = fs.readFileSync(file, 'utf8')
     } catch {
-      rows.push({ id: patch.id, name: patch.name, state: 'missing-file', hits: 0, of: patch.replacements?.length ?? 0 })
+      // 读不到 = 这个部署里没有可打补丁的源码副本。
+      // configOnly 的补丁本来就能靠配置表达，不算失败；其余照旧报 missing-file。
+      rows.push({
+        id: patch.id,
+        name: patch.name,
+        state: (patch.configOnly || patch.configPatch) && hostRootExists ? 'config-only' : 'missing-file',
+        hits: 0,
+        of: patch.replacements?.length ?? 0,
+      })
       continue
     }
     const rules = patch.replacements ?? []
@@ -618,17 +660,27 @@ export function structuralCheck(options = {}) {
       ...(patch.alsoAccept ?? []),
     ].filter(Boolean)
     const hits = rules.filter((rule) => accept.some(a => source.includes(a)) || locate(source, rule).ok).length
-    rows.push({
-      id: patch.id,
-      name: patch.name,
-      state: hits === rules.length ? 'ok' : hits > 0 ? 'partial' : 'drifted',
-      hits,
-      of: rules.length,
-    })
+    // 判定顺序：
+    //   全命中           → ok
+    //   部分命中         → partial（真有东西落上了，只是不全）
+    //   configOnly 且不可写 → config-only（能靠配置表达，源码介质只读，不算失败）
+    //   其余             → drifted
+    const state = hits === rules.length
+      ? 'ok'
+      : hits > 0
+        ? 'partial'
+        : (patch.configOnly || patch.configPatch) && writable === false && hostRootExists
+          ? 'config-only'
+          : 'drifted'
+    rows.push({ id: patch.id, name: patch.name, state, hits, of: rules.length })
   }
+  // config-only 与 ok 同等对待：这两条能力在只读部署里由配置面承担。
+  const failing = rows.filter(r => r.state !== 'ok' && r.state !== 'config-only')
   return {
     hostRoot,
-    ok: rows.every(r => r.state === 'ok'),
+    writable,
+    ok: failing.length === 0,
     rows,
+    degraded: rows.filter(r => r.state === 'config-only').map(r => r.name),
   }
 }

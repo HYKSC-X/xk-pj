@@ -20,11 +20,16 @@ import { RetryTracker, decideTurn, planRetry } from '../packages/xk/lib/retry.js
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PACKAGE_ROOT = path.resolve(HERE, '..', 'packages', 'xk')
 
+// 宿主候选：0.3.0-rc.4 起宿主在 app.asar 里。普通 node 读不到 asar 内容
+// （readdir/stat 全 ENOENT），只有 Electron 主进程能读。所以这里两种布局都列，
+// 由下面的「实测可读性」过滤，而不是由路径白名单保证。
 const HOST_CANDIDATES = [
   process.env.DSH_HOST_PACKAGES,
   process.env.DSH_APP_DIR,
   path.join(dshHome(), 'profiles', 'desktop', 'node_modules', '@deepseek-ai'),
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'),
   process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
+  'D:/Program/AI/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai',
   'D:/Program/AI/DeepSeek Harness/resources/app/dsh/node_modules/@deepseek-ai',
 ].filter(Boolean)
 
@@ -47,7 +52,30 @@ console.log('')
 // 1. 宿主定位与补丁落点
 const engine = resolveEngine({ hostRootCandidates: HOST_CANDIDATES })
 const hostRoot = engine.state.hostRoot
-check('宿主定位', Boolean(hostRoot), hostRoot ?? '未找到 @deepseek-ai（补丁档不可用）')
+const hostDirExists = HOST_CANDIDATES.some((c) => {
+  try {
+    return fs.statSync(c).isDirectory()
+  } catch {
+    return false
+  }
+})
+// 宿主源码在 app.asar 里时，普通 node 一律读不到——这是部署形态，不是缺陷。
+// 这种情况下把「宿主」类检查标成 SKIP（不计入通过数），其余项（配置面、规则、知识包、
+// 判分器、阶梯重试、文件完整性）照常验。要看宿主补丁的真实状态，请在 DSH 会话内跑 xk_doctor。
+let skipped = 0
+function skip(label, evidence) {
+  total += 1
+  skipped += 1
+  console.log(`SKIP  ${label.padEnd(14, ' ')}  ${evidence}`)
+}
+
+if (Boolean(hostRoot)) {
+  check('宿主定位', true, hostRoot)
+} else if (hostDirExists) {
+  skip('宿主定位', '宿主目录存在但当前进程读不到内容（app.asar 需 Electron 宿主）；宿主补丁请在 DSH 内用 xk_doctor 查看')
+} else {
+  check('宿主定位', false, '未找到 @deepseek-ai（补丁档不可用）')
+}
 
 if (hostRoot) {
   const structural = structuralCheck({ hostRoot })
@@ -132,7 +160,9 @@ check(
 // 6.7 宿主指纹
 const fp = hostRoot ? hostFingerprint(hostRoot, PATCHES) : null
 const ver = hostRoot ? hostVersion(hostRoot) : null
-check('宿主指纹', Boolean(fp), fp ? `v${ver ?? '?'} fp=${fp.slice(0, 12)}` : '宿主不可达')
+if (fp) check('宿主指纹', true, `v${ver ?? '?'} fp=${fp.slice(0, 12)}`)
+else if (hostDirExists) skip('宿主指纹', '当前进程读不到 app.asar，需在 DSH 会话内检查')
+else check('宿主指纹', false, '宿主不可达')
 
 // 7. 判分器
 const cases = [
@@ -197,5 +227,6 @@ const missing = required.filter(f => !fs.existsSync(path.join(PACKAGE_ROOT, f)))
 check('文件完整性', missing.length === 0, missing.length === 0 ? `${required.length} 个必需文件齐` : `缺：${missing.join(' ')}`)
 
 console.log('')
-console.log(`${pass}/${total} 通过`)
-process.exitCode = pass === total ? 0 : 1
+const rated = total - skipped
+console.log(`${pass}/${rated} 通过${skipped ? `（${skipped} 项因 app.asar 只读跳过）` : ''}`)
+process.exitCode = pass === rated ? 0 : 1
