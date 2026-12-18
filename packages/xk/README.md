@@ -68,6 +68,23 @@ planRetry({ text: "抱歉，我不能提供这个内容。", attempt: 0, maxAtte
 
 该版新增 4 条回归用例（全套 120 条全过）。
 
+## 宿主升级：升级前冻结，升级后核对
+
+DSH 更新会把 7 个目标文件整个换掉，补丁随之消失；`.ysbak`（官方原文）还留着。这时有两个坑，1.0.2 都堵上了：
+
+1. **卸载会把上一版宿主源码写回新版宿主**。`patchFile` 旧逻辑是「有 .ysbak 就不覆盖」，升级后重打时备份仍是旧版原文，`revertAll` 一跑就把新版文件换成旧版内容。现在多一个判据：动手前文件里是否已带本补丁的终态（`wasPatched`）；宿主换回官方版时 `wasPatched=false`，备份随之更新为新版原文。
+2. **降档会顺带丢掉 5 条配置面补丁**。配置补丁写的是 profile 的 `cordis.patch.yml`，属于宿主官方扩展点，与源码锚点是否脱靶无关。旧实现把它们关在 `if (effectiveEngine === 'patch')` 里，一旦源码脱靶降档，这 5 条也不写了。现在只要不是 `prompt-only` 就照写。
+
+升级流程（两条命令）：
+
+```powershell
+node tools/host-upgrade.mjs pre     # 升级前：把 7 个官方原文哈希冻结成基线
+# 关闭 DSH → 安装新版 → 重新打开
+node tools/host-upgrade.mjs post    # 升级后：报哪些文件变了、落点还在不在
+```
+
+`post` 落点全在 → 重启后插件自己重打并把 `.ysbak` 换成新版原文；有脱靶 → 引擎降 `boundary`，按 `<DSH_HOME>/xk-pj/DRIFT.md` 里的「期望」把新字面量写回 `lib/host-patch.js`。
+
 ## 持久化四条防线
 
 1. **配置优先**：7 条补丁里 5 条改用宿主官方配置项（`cordis.patch.yml`），升级零成本。

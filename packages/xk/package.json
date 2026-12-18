@@ -1,6 +1,6 @@
 {
   "name": "xk-pj",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "DSH 融合破甲插件：宿主补丁 + 请求边界改写 + 拒答检测重试 + 分层知识库 + 预设/可见性治理，单一开关可回滚。",
   "type": "module",

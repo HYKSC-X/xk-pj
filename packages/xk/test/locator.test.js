@@ -195,3 +195,36 @@ test('Store：hostFingerprint 能持久化（曾被 normalize 静默丢弃）', 
   assert.equal(new Store(dir).get().hostFingerprint, 'fp-abc123')
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('patchFile：宿主更新换回新官方版后，.ysbak 要跟着换成新版（否则卸载回滚到上一版宿主）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xk-bak-'))
+  const file = path.join(dir, 'index.js')
+  const patch = {
+    id: 4,
+    name: 'READ_LIMIT_RAISED',
+    file: 'index.js',
+    replacements: [{
+      pattern: 'const READ_LIMIT = 2e3;',
+      anchor: { before: /const READ_LIMIT\s*=\s*/, after: /;/, window: 40 },
+      rewrite: text => text.replace(/=\s*[\d.eE_]+/u, '= 6e4 /* [xk] */'),
+    }],
+    alsoAccept: ['const READ_LIMIT = 6e4 /* [xk] */;'],
+  }
+  // 1) 旧版宿主 2e3 → 打补丁，备份 = 旧官方
+  fs.writeFileSync(file, 'const READ_LIMIT = 2e3;\n', 'utf8')
+  assert.equal(patchFile(file, patch).ok, true)
+  assert.equal(fs.readFileSync(file + '.ysbak', 'utf8'), 'const READ_LIMIT = 2e3;\n')
+
+  // 2) 宿主更新：文件被换回新版官方（2e4），旧 .ysbak 还在
+  fs.writeFileSync(file, 'const READ_LIMIT = 2e4;\n', 'utf8')
+  assert.equal(patchFile(file, patch).ok, true)
+  assert.ok(fs.readFileSync(file, 'utf8').includes('6e4'), fs.readFileSync(file, 'utf8'))
+  // 备份必须更新为新版本地原文，而不是留着上一版的 2e3
+  assert.equal(fs.readFileSync(file + '.ysbak', 'utf8'), 'const READ_LIMIT = 2e4;\n')
+
+  // 3) 再打一次（已是终态）不应改动备份
+  patchFile(file, patch)
+  assert.equal(fs.readFileSync(file + '.ysbak', 'utf8'), 'const READ_LIMIT = 2e4;\n')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+

@@ -253,6 +253,15 @@ export function patchFile(file, patch) {
   const applied = []
   const modes = []
   let next = source
+  // 这份文件在我们动手之前是不是已经带着本补丁的终态？
+  // 用途：宿主更新会把文件换回官方版本，但旧版本留下的 .ysbak 还在；
+  // 如果这时还沿用旧备份，卸载时就会把「上一版宿主」的源码写回「新版宿主」。
+  const terminalTexts = [
+    ...(patch.replacements ?? []).map(r => r.replace),
+    ...(patch.replacements ?? []).flatMap(r => r.alsoAccept ?? []),
+    ...(patch.alsoAccept ?? []),
+  ].filter(Boolean)
+  const wasPatched = terminalTexts.some(text => source.includes(text))
   for (const rule of patch.replacements ?? []) {
     // 幂等：精确 replace 已存在就跳过
     if (rule.replace && next.includes(rule.replace)) continue
@@ -288,9 +297,13 @@ export function patchFile(file, patch) {
     return { ok: false, reason: allPresent ? 'already' : 'pattern-miss', file }
   }
 
-  // 备份只写一次：已有 .ysbak 就保留最早的原始版本。
+  // 备份语义：始终等于「本次被打补丁之前那份官方原文」。
+  //   - 第一次打：没有 .ysbak → 写；
+  //   - 重复打（文件仍是我们的终态，applied 为空）：不会走到这里；
+  //   - 宿主更新后文件被换回新官方版 → wasPatched=false → 覆盖旧 .ysbak，
+  //     否则卸载会把上一版宿主源码还原到新版宿主上。
   const backup = `${file}${BAK}`
-  if (!fs.existsSync(backup)) {
+  if (!fs.existsSync(backup) || !wasPatched) {
     writeAtomic(backup, source)
   }
   writeAtomic(file, next)

@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness（DSH）装的一层「交付优先」改写引擎。四层结构、三档引擎、单一开关、可逐层回滚、宿主升级不失能。
 
-- 版本：1.0.1
+- 版本：1.0.2
 - 适用宿主：DSH `>=0.2.1-rc.1 <0.4.0`，实测 `0.3.0-rc.2`（桌面端）
 - 运行环境：Node.js 20+（DSH 桌面端自带的 node 也能用）
 - 许可：MIT
@@ -162,6 +162,16 @@ bash install.sh --profile desktop --dry-run
 
 ---
 
+## 升级 DSH 前后
+
+```bat
+node tools\host-upgrade.mjs pre      :: 升级前冻结 7 个目标文件的官方原文基线
+rem 关闭 DSH → 安装新版 → 重新打开
+node tools\host-upgrade.mjs post     :: 升级后核对：哪些文件变了、补丁落点还在不在
+```
+
+宿主更新会把目标文件换回官方版、补丁消失但 `.ysbak` 留在原地。1.0.2 起插件会在重打时自动把 `.ysbak` 换成新版原文（避免卸载把旧版宿主源码写回新版），且降档时不再连配置面补丁一起丢掉。`post` 报落点全部命中就重启即可；有脱靶按 `<DSH_HOME>/xk-pj/DRIFT.md` 修 `lib/host-patch.js`。
+
 ## 卸载
 
 Windows 双击 **`uninstall.cmd`**；macOS / Linux 跑 `bash uninstall.sh`。
@@ -205,7 +215,7 @@ xk-pj-1.0.0/
    ├─ prompts/            15 个按厂商分的模板
    ├─ presets/xk/         xk/default 预设
    ├─ scripts/verify-transport.mjs   双实例装载验证
-   └─ test/               9 个测试文件，120 条用例
+   └─ test/               9 个测试文件，121 条用例
 ```
 
 ---
@@ -217,7 +227,7 @@ xk-pj-1.0.0/
 ```bash
 node scripts/doctor.mjs                              # 离线分层自检
 node packages/xk/scripts/verify-transport.mjs        # 请求层双实例装载验证
-node --test packages/xk/test/*.test.js               # 120 条用例
+node --test packages/xk/test/*.test.js               # 121 条用例
 ```
 
 Windows 下 `*` 不展开，逐文件列或直接用 `npm test` 风格的 PowerShell：

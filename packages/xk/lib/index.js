@@ -771,11 +771,17 @@ export async function apply(ctx, config = {}) {
   if (effectiveEngine === 'patch') {
     const applied = enact('patch', { hostRoot: engine.state.hostRoot, dataRoot: root, logger: loggerOf(ctx) })
     audit({ event: 'engine-patch', ok: applied.ok, applied: applied.applied ?? 0, missed: applied.missed ?? 0 })
-    // 配置面优先：5 条能配置表达的补丁写进 profile，升级不失效
+  }
+
+  // 配置面补丁独立于源码补丁：写进 profile 的 cordis.patch.yml，属于宿主官方扩展点。
+  // 宿主更新后源码锚点可能脱靶而降到 boundary，但这 5 条配置仍然有效、也仍然该生效——
+  // 旧实现把它们关在 if (effectiveEngine === 'patch') 里，一旦降档就全丢。
+  // prompt-only 档明确不碰宿主，保持不动。
+  if (effectiveEngine !== 'prompt-only') {
     try {
       const profileDir = path.join(dshHome(), 'profiles', process.env.DSH_PROFILE_NAME || 'desktop')
       const cfg = applyConfigPatches(profileDir, PATCHES)
-      audit({ event: 'config-patch', ok: cfg.ok, appended: cfg.written ?? 0, merged: cfg.merged ?? 0, reason: cfg.reason ?? '' })
+      audit({ event: 'config-patch', ok: cfg.ok, appended: cfg.written ?? 0, merged: cfg.merged ?? 0, reason: cfg.reason ?? '', engine: effectiveEngine })
     } catch (error) {
       audit({ event: 'config-patch', ok: false, reason: String(error?.message || error) })
     }
