@@ -5,3 +5,5 @@ _retired/
 .DS_Store
 Thumbs.db
 .local/
+*.zip
+*.zip.sha256
