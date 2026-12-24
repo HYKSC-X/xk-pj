@@ -4,6 +4,43 @@ xk-pj 的所有重要变更。格式参照 Keep a Changelog。版本号与 `pack
 
 ---
 
+## [1.0.4] — 2026-12-24
+
+主题：宿主 `0.3.0-rc.5` 核验（零改动）+ `patchStatus` 误报修复 + 去掉硬编码安装路径。
+
+### 核验
+
+- 7 条源码补丁在 rc.5 源码上全部命中；5 个目标文件与 rc.4 **字节相同**，`hostFingerprint` 仍是 `9bb9eb3500909481a5968532`。
+- 因此升级到 rc.5 不会触发降档、重打或 `DRIFT.md`；只读部署形态不变（`app.asar` 只读 → `boundary` + 5 条配置面补丁）。
+- 运行时整树 diff：22026 → 22035 个文件，473 个变更，剔除 `package.json` 后 74 个；无一位于本插件挂钩的包。
+
+### 修复
+
+- **`patchStatus()` 在干净宿主上误报 `patched`**：`marked` 用 `source.includes(r.replace)` 判定，而 #4/#5/#7 是 rewrite 型规则、`replace` 为 `undefined`，`includes(undefined)` 退化成匹配字符串 `"undefined"`——源码里几乎必然出现这个词，于是这三条永远显示已打。改为与 `structuralCheck` 同一套判据：带 `[xk]` 标记的终态文本命中 → `patched`，三层定位器还能命中 → `clean`，都不中 → `drifted`。
+- **`PLUGIN_VERSION` 漂移**：`constants.js` 硬编码 `1.0.0`，`xk_status` 一直报旧版本。改为从 `package.json` 读取。
+
+### 变更
+
+- 去掉源码与脚本里硬编码的安装路径，改为 `process.execPath` / `ProgramFiles` / `LOCALAPPDATA` / `DSH_DESKTOP_HOME` 派生候选；发布物不再包含作者机器的目录布局。
+- `compatibility.verified` 增加 `0.3.0-rc.5`。
+
+### 修改文件
+
+- `packages/xk/package.json` — `version: 1.0.4`、`verified` 加 rc.5
+- `packages/xk/lib/host-patch.js` — `patchStatus()` 三态判据；注释去绝对路径
+- `packages/xk/lib/constants.js` — `PLUGIN_VERSION` 取自 `package.json`
+- `packages/xk/lib/index.js`、`scripts/doctor.mjs`、`scripts/host-upgrade.mjs` — 宿主候选去硬编码路径
+- `packages/xk/test/patch.test.js` — +1 条 rewrite 型规则的状态回归
+- `packages/xk/README.md`、`README.md`、`CHANGELOG.md`、`docs/releases/v1.0.4.md`、`docs/releases/README.md` — rc.5 核验记录
+- `packages/xk/skills/kb/reverse-native-deep.md` — 示例路径里的真实用户名替换为 `<user>`
+- `.gitignore` — 排除 `_retired/`、`node_modules/`、`*.ysbak`
+
+### 用例
+
+- 125 条（原 124 + 1）。
+
+---
+
 ## [1.0.3] — 2026-12-18
 
 主题：DSH `0.3.0-rc.4` 把宿主封进 `resources/app.asar`（只读归档）后的只读部署适配。

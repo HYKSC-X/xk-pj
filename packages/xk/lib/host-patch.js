@@ -20,7 +20,7 @@ const BAK = '.ysbak'
  * 补丁表。layer 只用于展示分组，不影响行为。
  *
  * 所有 pattern 都是在本机 0.3.0-rc.2 安装目录里逐条核过的**实际编译产物字面量**
- * （D:\Program\AI\DeepSeek Harness\resources\app\dsh\node_modules\@deepseek-ai）。
+ * （<DSH 安装目录>/resources/app.asar/dsh/node_modules/@deepseek-ai）。
  * alsoAccept 用于「目标位置已被改成终态」的情形：
  * 文本，所以 pattern 写的是「上一任的产物」，而不是原始官方源码。这样两个插件共存时
  * 也不会互相把对方改回去——`skipIfMarked` 让已经是我们产物的位置直接跳过。
@@ -581,8 +581,20 @@ export function patchStatus(options = {}) {
     } catch {
       return { id: patch.id, name: patch.name, file: patch.file, state: 'missing-file' }
     }
-    const marked = (patch.replacements ?? []).some(r => source.includes(r.replace))
-    const original = (patch.replacements ?? []).some(r => source.includes(r.pattern))
+    // 三态判据与 structuralCheck 共用一套：
+    //   终态 —— 带本插件标记的产物文本已在文件里。不能用 includes(r.replace)：
+    //          #4/#5/#7 是 rewrite 型规则、没有 replace，includes(undefined) 会退化成
+    //          匹配字符串 "undefined"，而源码里几乎必然出现这个词 → 干净宿主误报 patched。
+    //   原文 —— 三层定位器（literal / anchor / symbol）还能找到落点，随时可打。
+    //   都不是 —— 宿主改到定位器都认不出来，报 drifted。
+    const rules = patch.replacements ?? []
+    const terminal = [
+      ...rules.map(r => r.replace),
+      ...rules.flatMap(r => r.alsoAccept ?? []),
+      ...(patch.alsoAccept ?? []),
+    ].filter(t => typeof t === 'string' && /\[(?:xk|ys-pojia)\]/u.test(t))
+    const marked = terminal.some(t => source.includes(t))
+    const original = rules.some(rule => locate(source, rule).ok)
     return {
       id: patch.id,
       name: patch.name,

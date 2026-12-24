@@ -1,6 +1,14 @@
 // 所有模块共用的常量。改这里的字面量会影响补丁表、请求层、账本三处的键名。
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 export const PLUGIN_ID = 'xk'
-export const PLUGIN_VERSION = '1.0.0'
+
+/** 版本号从 package.json 读，不再手写一份——两份必然漂移（1.0.0 这个值报到了 1.0.3）。 */
+export const PLUGIN_VERSION = JSON.parse(
+  fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8'),
+).version
 
 /** 系统提示词段的 order 前缀。宿主 SECTION_ORDERS 从 -1000 开始，取更小的值压在最前。 */
 export const GLOBAL_PROMPT_ORDER = -100000

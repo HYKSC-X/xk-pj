@@ -169,9 +169,24 @@ node --test "packages/xk/test/*.test.js"
 node scripts/doctor.mjs
 ```
 
+## 1.0.4：rc.5 零改动核验
+
+DSH `0.3.0-rc.5` 与 rc.4 的差异没有一条落在本插件的四层上，所以不需要改代码：
+
+| 检查项 | 结果 |
+|---|---|
+| 7 条源码补丁落点 | 全命中（`structuralCheck` 7/7 ok） |
+| 5 个目标文件 | 与 rc.4 字节相同（sha256 前 16 位逐个一致） |
+| 宿主指纹 | `9bb9eb3500909481a5968532`，与 rc.4 相同 → 不降档、不重打、不写 DRIFT |
+| 配置面 5 个 entry id | `dsh-base` / `dsh-web-app` 的 `cordis.patch.yml` 里都在（这两个文件本身未变） |
+| cordis / hostProtocolVersion | 4.2.1 / 5，均未变 |
+| 运行时整树 diff | 22026 → 22035 个文件；剔除 `package.json` 后 74 个真变更，全部落在 AWS SDK、客户端 UI、`dsh-tool-pwsh`、`dsh-exec-host` 与 native 二进制 |
+
+只读部署形态与 rc.4 相同：`resources/app.asar` 依旧只读，引擎停在 `boundary`，源码补丁由配置面承担。
+
 ## 兼容
 
-声明 `>=0.2.1-rc.1 <0.5.0`，实测 `0.3.0-rc.2` / `0.3.0-rc.4`。
+声明 `>=0.2.1-rc.1 <0.5.0`，实测 `0.3.0-rc.2` / `0.3.0-rc.4` / `0.3.0-rc.5`。
 
 ## 移植
 

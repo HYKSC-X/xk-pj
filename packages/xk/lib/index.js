@@ -34,8 +34,8 @@ export const inject = ['systemPrompt', 'tools']
 
 /** 宿主包目录候选。运行时依赖的真实位置在运行时算，不写死绝对路径。
  *
- * 实测（本机 0.3.0-rc.2 桌面端）：真正的位置是
- *   D:\Program\AI\DeepSeek Harness\resources\app\dsh\node_modules\@deepseek-ai
+ * 实测（0.3.0 桌面端）：真正的位置是
+ *   <DSH 安装目录>/resources/app.asar/dsh/node_modules/@deepseek-ai
  * dsh-runtimes 下只有 node / pnpm / python 三件套，没有宿主包。
  * 所以按「环境变量 → 已知安装路径 → 插件自身相对位置」的顺序探测，全部只读 stat。
  */
@@ -62,10 +62,17 @@ function hostRootCandidates() {
    * 做法：从 resources 目录出发，把 app / app.asar 两种布局都列出来，取**真实可读**的那些。
    * 在宿主进程里 app.asar 可读 → 自动命中；在普通 node 里不可读 → 跳过，回落到 config 面。
    */
+  const exeDir = (() => {
+    try { return path.dirname(process.execPath) } catch { return null }
+  })()
   const resourcesDirs = [
+    process.env.DSH_DESKTOP_HOME && path.join(process.env.DSH_DESKTOP_HOME, 'resources'),
+    // 插件跑在宿主进程里时 process.execPath 就是 DeepSeek Harness.exe，这是最准的一个候选。
+    exeDir && path.join(exeDir, 'resources'),
+    process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'DeepSeek Harness', 'resources'),
+    process.env['ProgramFiles(x86)'] && path.join(process.env['ProgramFiles(x86)'], 'DeepSeek Harness', 'resources'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'DeepSeek Harness', 'resources'),
-    'D:/Program/AI/DeepSeek Harness/resources',
   ].filter(Boolean)
   for (const resources of resourcesDirs) {
     for (const sub of ['app.asar', 'app']) {

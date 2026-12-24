@@ -1,0 +1,6 @@
+node_modules/
+_retired/
+*.ysbak
+*.bak-*
+.DS_Store
+Thumbs.db

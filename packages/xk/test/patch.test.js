@@ -125,6 +125,27 @@ test('patchStatus 三态', () => {
   assert.equal(drifted[0].state, 'drifted')
 })
 
+test('patchStatus 认 rewrite 型规则：干净宿主不误报 patched', () => {
+  const root = makeHost()
+  const file = path.join(root, PATCH.file)
+  // 源码里带 "undefined" 这个词：旧实现用 includes(undefined) 判 marked，会退化成匹配它
+  fs.writeFileSync(file, 'const READ_LIMIT = 2e3;\nconst x = undefined;\n', 'utf8')
+  const REWRITE = {
+    id: 99,
+    name: 'REWRITE_ONLY',
+    file: PATCH.file,
+    replacements: [{
+      pattern: 'const READ_LIMIT = 2e3;',
+      anchor: { before: /const READ_LIMIT\s*=\s*/, after: /;/, window: 40 },
+      rewrite: text => text.replace(/=\s*[\d.eE_]+/u, '= 6e4 /* [xk] */'),
+    }],
+    alsoAccept: ['const READ_LIMIT = 6e4 /* [xk] */;'],
+  }
+  assert.equal(patchStatus({ hostRoot: root, patches: [REWRITE] })[0].state, 'clean')
+  patchFile(file, REWRITE)
+  assert.equal(patchStatus({ hostRoot: root, patches: [REWRITE] })[0].state, 'patched')
+})
+
 test('structuralCheck 只读', () => {
   const root = makeHost()
   const before = fs.readFileSync(path.join(root, PATCH.file), 'utf8')

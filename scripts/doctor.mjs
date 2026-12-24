@@ -29,8 +29,8 @@ const HOST_CANDIDATES = [
   path.join(dshHome(), 'profiles', 'desktop', 'node_modules', '@deepseek-ai'),
   process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'),
   process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
-  'D:/Program/AI/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai',
-  'D:/Program/AI/DeepSeek Harness/resources/app/dsh/node_modules/@deepseek-ai',
+  process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'DeepSeek Harness', 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'),
+  process.env.ProgramFiles && path.join(process.env.ProgramFiles, 'DeepSeek Harness', 'resources', 'app', 'dsh', 'node_modules', '@deepseek-ai'),
 ].filter(Boolean)
 
 function line(label, ok, evidence) {
